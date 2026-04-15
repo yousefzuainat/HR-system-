@@ -20,6 +20,8 @@ namespace YousefZuaianatAPI.Models
         [Required]
         public string PasswordHash { get; set; }
 
+        public int? CompanyId { get; set; } // Link to the Company (usually Admin's User ID)
+
 
         public int? DepartmentId { get; set; }
         public Department? Department { get; set; }
@@ -33,6 +35,11 @@ namespace YousefZuaianatAPI.Models
  
         public decimal Deductions { get; set; } = 0; // الخصومات (السلف)
 
+        // Accumulated Counters for Salary Logic
+        public double DelayHours { get; set; } = 0; // ساعات التأخير التراكمية
+        public double OvertimeHours { get; set; } = 0; // ساعات العمل الإضافي التراكمية
+        public int UnpaidLeaveDays { get; set; } = 0; // أيام الإجازة بدون راتب التراكمية
+
         // Navigation property for requests made by the user
         public ICollection<Request> Requests { get; set; } = new List<Request>();
 
@@ -42,5 +49,9 @@ namespace YousefZuaianatAPI.Models
         public string? RefreshToken { get; set; }
 
         public DateTime? RefreshTokenExpiryTime { get; set; }
+
+        public bool IsEmailConfirmed { get; set; } = false;
+        public string? ConfirmationCode { get; set; }
+        public DateTime? ConfirmationCodeExpiry { get; set; }
     }
 }

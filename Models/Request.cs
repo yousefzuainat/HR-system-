@@ -21,6 +21,10 @@ namespace YousefZuaianatAPI.Models
         public RequestType RequestType { get; set; }
         public DateTime SubmittedAt { get; set; } = DateTime.UtcNow;
 
+        // Date Range Logic
+        public DateTime? StartDate { get; set; }
+        public DateTime? EndDate { get; set; }
+
         public int? ApprovedById { get; set; }
         public Role? ApprovedByRole { get; set; }
         public string? RejectionReason { get; set; }

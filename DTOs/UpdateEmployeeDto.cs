@@ -12,5 +12,7 @@ namespace YousefZuaianatAPI.DTOs
         public string? Password { get; set; } // Optional password update
 
         public decimal? Salary { get; set; } // Optional salary update
+
+        public int? ManagerId { get; set; } // Optional: To reassign employee to another manager
     }
 }

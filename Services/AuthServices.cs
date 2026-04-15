@@ -16,11 +16,109 @@ namespace YousefZuaianatAPI.Services
     {
         private readonly IConfiguration _configuration;
         private readonly ApplicationDbContext _context;
+        private readonly IEmailService _emailService; 
 
-        public AuthServices(IConfiguration configuration, ApplicationDbContext context)
+        // In-Memory Storage for Reset Codes (Email -> (Code, Expiry))
+        // keeping this for password reset, but for account confirmation we use DB fields
+        private static Dictionary<string, (string Code, DateTime Expiry)> _resetCodes = new();
+
+        public AuthServices(IConfiguration configuration, ApplicationDbContext context, IEmailService emailService)
         {
             _configuration = configuration;
             _context = context;
+            _emailService = emailService;
+        }
+
+        public async Task<AuthResponseDto> ForgotPassword(string email)
+        {
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+            if (user == null)
+            {
+                return new AuthResponseDto { Success = false, Message = "User not found." };
+            }
+
+            // Generate 4-digit code
+            string code = Random.Shared.Next(1000, 9999).ToString();
+            
+            // Store/Update code
+            if (_resetCodes.ContainsKey(email)) _resetCodes.Remove(email);
+            _resetCodes.Add(email, (code, DateTime.UtcNow.AddMinutes(15)));
+
+            // Send Email
+            try
+            {
+                await _emailService.SendEmailAsync(email, "Reset Password Code", $"<h3>Your password reset code is: <b>{code}</b></h3><p>Valid for 15 minutes.</p>");
+            }
+            catch (Exception ex)
+            {
+                 return new AuthResponseDto { Success = false, Message = "Failed to send email: " + ex.Message };
+            }
+
+            return new AuthResponseDto { Success = true, Message = "Verification code sent to email." };
+        }
+
+        public async Task<AuthResponseDto> ResetPassword(ResetPasswordDto dto)
+        {
+            if (!_resetCodes.ContainsKey(dto.Email))
+            {
+                return new AuthResponseDto { Success = false, Message = "No pending reset request found. Request a new code." };
+            }
+
+            var (validCode, expiry) = _resetCodes[dto.Email];
+
+            if (DateTime.UtcNow > expiry)
+            {
+                _resetCodes.Remove(dto.Email);
+                 return new AuthResponseDto { Success = false, Message = "Code expired. Request a new one." };
+            }
+
+            if (validCode != dto.Code)
+            {
+                return new AuthResponseDto { Success = false, Message = "Invalid verification code." };
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
+            if (user == null) return new AuthResponseDto { Success = false, Message = "User not found." };
+
+            // Update Password
+            user.PasswordHash = new PasswordHasher<User>().HashPassword(user, dto.NewPassword);
+            await _context.SaveChangesAsync();
+
+            // Clear Code
+            _resetCodes.Remove(dto.Email);
+
+            return new AuthResponseDto { Success = true, Message = "Password reset successfully." };
+        }
+
+        public async Task<AuthResponseDto> VerifyAccount(string email, string code)
+        {
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+            if (user == null)
+            {
+                return new AuthResponseDto { Success = false, Message = "User not found." };
+            }
+
+            if (user.IsEmailConfirmed)
+            {
+                return new AuthResponseDto { Success = true, Message = "Account already confirmed." };
+            }
+
+            if (user.ConfirmationCode != code)
+            {
+                 return new AuthResponseDto { Success = false, Message = "Invalid confirmation code." };
+            }
+
+            if (user.ConfirmationCodeExpiry < DateTime.UtcNow)
+            {
+                 return new AuthResponseDto { Success = false, Message = "Confirmation code expired." };
+            }
+
+            user.IsEmailConfirmed = true;
+            user.ConfirmationCode = null;
+            user.ConfirmationCodeExpiry = null;
+            
+            await _context.SaveChangesAsync();
+            return new AuthResponseDto { Success = true, Message = "Account confirmed successfully." };
         }
 
         public async Task<AuthResponseDto> Register(CreateUserDto userDto)
@@ -35,6 +133,10 @@ namespace YousefZuaianatAPI.Services
                 Name = userDto.Name,
                 Email = userDto.Email,
                 Role = userDto.Role,
+                DepartmentId = null, // Will be set if creating a department
+                IsEmailConfirmed = false,
+                ConfirmationCode = Random.Shared.Next(100000, 999999).ToString(),
+                ConfirmationCodeExpiry = DateTime.UtcNow.AddMinutes(30),
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -43,6 +145,18 @@ namespace YousefZuaianatAPI.Services
 
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
+
+            // Send Confirmation Email
+            try
+            {
+                await _emailService.SendEmailAsync(user.Email, "Confirm your account", 
+                    $"<h3>Your account confirmation code is: <b>{user.ConfirmationCode}</b></h3><p>Valid for 30 minutes.</p>");
+            }
+            catch 
+            {
+                // Log error but allow registration? Or fail? 
+                // For now, we proceed, user can request resend (logic to be added if needed)
+            }
 
             return new AuthResponseDto { Success = true, Message = "User registered successfully." };
         }

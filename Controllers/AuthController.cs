@@ -30,6 +30,18 @@ namespace YousefZuaianatAPI.Controllers
                 return BadRequest(response);
             }
             return Ok(response);
+
+        }
+
+        [HttpPost("verify-account")]
+        public async Task<ActionResult<AuthResponseDto>> VerifyAccount(VerifyAccountDto dto)
+        {
+            var response = await _authServices.VerifyAccount(dto.Email, dto.Code);
+            if (!response.Success)
+            {
+                return BadRequest(response);
+            }
+            return Ok(response);
         }
 
         [HttpPost("login")]
@@ -51,6 +63,22 @@ namespace YousefZuaianatAPI.Controllers
             {
                 return BadRequest(response);
             }
+            return Ok(response);
+        }
+
+        [HttpPost("forgot-password")]
+        public async Task<ActionResult<AuthResponseDto>> ForgotPassword([FromBody] ForgotPasswordDto dto)
+        {
+            var response = await _authServices.ForgotPassword(dto.Email);
+            if (!response.Success) return BadRequest(response);
+            return Ok(response);
+        }
+
+        [HttpPost("reset-password")]
+        public async Task<ActionResult<AuthResponseDto>> ResetPassword([FromBody] ResetPasswordDto dto)
+        {
+            var response = await _authServices.ResetPassword(dto);
+            if (!response.Success) return BadRequest(response);
             return Ok(response);
         }
     }

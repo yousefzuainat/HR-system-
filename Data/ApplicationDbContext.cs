@@ -15,6 +15,19 @@ namespace YousefZuaianatAPI.Data
         public DbSet<UserTask> UserTasks { get; set; }
         public DbSet<LeaveBalance> LeaveBalances { get; set; }
         public DbSet<Attendance> Attendances { get; set; }
+        public DbSet<Zone> Zones { get; set; }
+        public DbSet<SalarySlip> SalarySlips { get; set; }
+        public DbSet<SalaryHistory> SalaryHistories { get; set; }
+        
+        // Chat System
+        public DbSet<ChatRoom> ChatRooms { get; set; }
+        public DbSet<ChatParticipant> ChatParticipants { get; set; }
+        public DbSet<ChatMessage> ChatMessages { get; set; }
+        public DbSet<ChatRequest> ChatRequests { get; set; }
+        
+        // Notifications
+        public DbSet<Notification> Notifications { get; set; }
+        public DbSet<UserDevice> UserDevices { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -50,6 +63,69 @@ namespace YousefZuaianatAPI.Data
                 .WithMany(u => u.Requests)
                 .HasForeignKey(r => r.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            // ChatRoom - LockedBy User
+            modelBuilder.Entity<ChatRoom>()
+                .HasOne(cr => cr.LockedBy)
+                .WithMany()
+                .HasForeignKey(cr => cr.LockedById)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatParticipant - ChatRoom
+            modelBuilder.Entity<ChatParticipant>()
+                .HasOne(cp => cp.ChatRoom)
+                .WithMany(cr => cr.Participants)
+                .HasForeignKey(cp => cp.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // ChatParticipant - User
+            modelBuilder.Entity<ChatParticipant>()
+                .HasOne(cp => cp.User)
+                .WithMany()
+                .HasForeignKey(cp => cp.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatMessage - ChatRoom
+            modelBuilder.Entity<ChatMessage>()
+                .HasOne(cm => cm.ChatRoom)
+                .WithMany(cr => cr.Messages)
+                .HasForeignKey(cm => cm.ChatRoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // ChatMessage - Sender
+            modelBuilder.Entity<ChatMessage>()
+                .HasOne(cm => cm.Sender)
+                .WithMany()
+                .HasForeignKey(cm => cm.SenderId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatRequest - Requester
+            modelBuilder.Entity<ChatRequest>()
+                .HasOne(cr => cr.Requester)
+                .WithMany()
+                .HasForeignKey(cr => cr.RequesterId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatRequest - TargetDepartmentHead
+            modelBuilder.Entity<ChatRequest>()
+                .HasOne(cr => cr.TargetDepartmentHead)
+                .WithMany()
+                .HasForeignKey(cr => cr.TargetDepartmentHeadId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatRequest - RequesterDepartmentHead
+            modelBuilder.Entity<ChatRequest>()
+                .HasOne(cr => cr.RequesterDepartmentHead)
+                .WithMany()
+                .HasForeignKey(cr => cr.RequesterDepartmentHeadId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ChatRequest - ChatRoom (optional, created when approved)
+            modelBuilder.Entity<ChatRequest>()
+                .HasOne(cr => cr.ChatRoom)
+                .WithMany()
+                .HasForeignKey(cr => cr.ChatRoomId)
+                .OnDelete(DeleteBehavior.Restrict);
         }
     }
 }

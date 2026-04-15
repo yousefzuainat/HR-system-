@@ -12,5 +12,6 @@ namespace YousefZuaianatAPI.DTOs
         public decimal BasicSalary { get; set; }
         public decimal Deductions { get; set; }
         public decimal NetSalary { get; set; }
+        public int? CompanyId { get; set; }
     }
 }

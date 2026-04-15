@@ -24,11 +24,12 @@ namespace YousefZuaianatAPI.Services
             var username = _config["SmtpSettings:Username"];
             var password = _config["SmtpSettings:Password"];
 
-            // 2. إنشاء عميل SMTP (المسؤول عن نقل الإيميل)
+            //إنشاء عميل SMTP
             using var smtpClient = new SmtpClient(server)
             {
+                //SmtpClient هو المسؤول عن التواصل مع الخادم وإرسال الرسائل
                 Port = port,
-                Credentials = new NetworkCredential(username, password),
+                Credentials = new NetworkCredential(username, password), //Credentials تحدد اسم المستخدم وكلمة المرور للوصول إلى الخادم 
                 EnableSsl = true, // Gmail يتطلب تشفير SSL
             };
 

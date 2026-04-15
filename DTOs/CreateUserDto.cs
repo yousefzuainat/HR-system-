@@ -21,6 +21,7 @@ namespace YousefZuaianatAPI.DTOs
 
         // Required if Role == DepartmentManager
         public string? DepartmentName { get; set; }
+        public string? DepartmentDescription { get; set; }
 
         // Required if Role == Employee
         public int? DirectManagerId { get; set; }

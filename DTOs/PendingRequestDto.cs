@@ -10,6 +10,9 @@ namespace YousefZuaianatAPI.DTOs
         public string? Description { get; set; }
         public decimal? Amount { get; set; }
         public RequestType RequestType { get; set; }
+        public RequestStatus Status { get; set; }
         public DateTime SubmittedAt { get; set; }
+        public DateTime? StartDate { get; set; } // Added
+        public DateTime? EndDate { get; set; }   // Added
     }
 }

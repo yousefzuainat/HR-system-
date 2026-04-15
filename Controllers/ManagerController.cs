@@ -4,19 +4,52 @@ using YousefZuaianatAPI.Data;
 using YousefZuaianatAPI.DTOs;
 using YousefZuaianatAPI.Models;
 using YousefZuaianatAPI.Models.Enum;
+using YousefZuaianatAPI.Services; // Added
 using System.Security.Claims;
 
 namespace YousefZuaianatAPI.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    public class ManagerController : ControllerBase
+    public class ManagerController : BaseApiController
     {
         private readonly ApplicationDbContext _context;
+        private readonly IRequestService _requestService;
+        private readonly INotificationService _notificationService; // Added
 
-        public ManagerController(ApplicationDbContext context)
+        public ManagerController(ApplicationDbContext context, IRequestService requestService, INotificationService notificationService)
         {
             _context = context;
+            _requestService = requestService;
+            _notificationService = notificationService; // Added
+        }
+
+        // ... [Keep GetCurrentManagerAsync] ...
+
+        // ... [Keep AssignTask, GetRejectedTasks, GetMyEmployees, GetPendingLeaveRequests, GetEmployeeLeaveBalances] ...
+
+        // Skipping directly to RespondToLeaveRequest replacement:
+
+        [HttpPost("RespondToLeaveRequest")]
+        public async Task<IActionResult> RespondToLeaveRequest([FromBody] RequestResponseDto dto)
+        {
+            var manager = await GetCurrentManagerAsync();
+            if (manager == null) return Unauthorized("Manager not found or not authenticated.");
+
+            // Service call handles logic
+            var result = await _requestService.ProcessRequestChange(
+                dto.RequestId,
+                dto.IsApproved,
+                dto.RejectionReason,
+                manager.Id,
+                nameof(Role.DepartmentManager)); // Or pas Role enum if modified service
+
+            if (!result.Success)
+            {
+                return BadRequest(result.Message);
+            }
+
+            return Ok(new { Message = result.Message });
         }
 
         // ==========================================
@@ -25,16 +58,11 @@ namespace YousefZuaianatAPI.Controllers
         //function to get current manager id
         private async Task<User?> GetCurrentManagerAsync()
         {
-            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("id")?.Value;
-
+            var userId = CurrentUserId;
             // Temporary fallback for dev/testing if no auth
-            if (userIdClaim == null) return await _context.Users.FirstOrDefaultAsync(u => u.Role == Role.DepartmentManager); // Just pick first manager for testing
+            if (userId == null) return await _context.Users.FirstOrDefaultAsync(u => u.Role == Role.DepartmentManager);
 
-            if (int.TryParse(userIdClaim, out int userId))
-            {
-                return await _context.Users.FirstOrDefaultAsync(u => u.Id == userId && u.Role == Role.DepartmentManager);
-            }
-            return null;
+            return await _context.Users.FirstOrDefaultAsync(u => u.Id == userId && u.Role == Role.DepartmentManager);
         }
 
         // ==========================================
@@ -64,6 +92,7 @@ namespace YousefZuaianatAPI.Controllers
             var task = new UserTask
             {
                 UserId = dto.EmployeeId,
+                Title = dto.Title, // Assign Title from DTO
                 Description = dto.Description,
                 DueDate = dto.DueDate,
                 Status = YousefZuaianatAPI.Models.Enum.TaskStatus.Pending
@@ -72,7 +101,94 @@ namespace YousefZuaianatAPI.Controllers
             _context.UserTasks.Add(task);
             await _context.SaveChangesAsync();
 
+            // Notify the employee
+            await _notificationService.CreateNotification(
+                task.UserId,
+                "مهمة جديدة",
+                $"تم تعيين مهمة جديدة لك: {task.Description}",
+                "Task",
+                task.Id.ToString());
+
             return Ok(new { Message = "Task assigned successfully", TaskId = task.Id });
+        }
+
+
+        [HttpGet("GetRejectedTasks")]
+        public async Task<IActionResult> GetRejectedTasks()
+        {
+            var manager = await GetCurrentManagerAsync();
+            if (manager == null) return Unauthorized("Manager not found or not authenticated.");
+
+            var tasks = await _context.UserTasks
+                .Include(t => t.User)
+                .Where(t => t.User.DepartmentId == manager.DepartmentId &&
+                            t.Status == YousefZuaianatAPI.Models.Enum.TaskStatus.Rejected &&
+                            !t.IsDeletedByManager)
+                .Select(t => new
+                {
+                    t.Id,
+                    t.Title,
+                    EmployeeName = t.User.Name,
+                    t.Description,
+                    t.RejectionReason,
+                    t.DueDate
+                })
+                .ToListAsync();
+
+            return Ok(tasks);
+        }
+
+        [HttpGet("GetCompletedTasks")]
+        public async Task<IActionResult> GetCompletedTasks()
+        {
+            var manager = await GetCurrentManagerAsync();
+            if (manager == null) return Unauthorized("Manager not found or not authenticated.");
+
+            var tasks = await _context.UserTasks
+                .Include(t => t.User)
+                .Where(t => t.User.DepartmentId == manager.DepartmentId &&
+                            t.Status == YousefZuaianatAPI.Models.Enum.TaskStatus.Completed &&
+                            !t.IsDeletedByManager)
+                .Select(t => new
+                {
+                    t.Id,
+                    t.Title,
+                    EmployeeName = t.User.Name,
+                    t.Description,
+                    t.DueDate
+                })
+                .ToListAsync();
+
+            return Ok(tasks);
+        }
+
+       [HttpGet("GetIssuedTasks")]
+        public async Task<IActionResult> GetIssuedTasks()
+        {
+            var manager = await GetCurrentManagerAsync();
+            if (manager == null) return Unauthorized("Manager not found or not authenticated.");
+
+            // Get all tasks issued to employees in this department (regardless of status, or maybe specific ones?)
+            // User asked for "Issued Tasks". This usually implies a history.
+            var tasks = await _context.UserTasks
+                .Include(t => t.User)
+                .Where(t => t.User.DepartmentId == manager.DepartmentId && 
+                            !t.IsDeletedByManager &&
+                            t.Status != YousefZuaianatAPI.Models.Enum.TaskStatus.Completed) // Exclude completed tasks
+                .OrderByDescending(t => t.DueDate)
+                .Select(t => new
+                {
+                    t.Id,
+                    t.Title,
+                    EmployeeName = t.User.Name,
+                    t.Description,
+                    t.DueDate,
+                    Status = t.Status.ToString(),
+                    StatusId = (int)t.Status
+                })
+                .ToListAsync();
+
+            return Ok(tasks);
         }
 
         // ==========================================
@@ -101,22 +217,24 @@ namespace YousefZuaianatAPI.Controllers
         // 3. Manage Leave Requests (Approve/Reject)
         // ==========================================
 
-        // Get Pending LEAVE Requests for this Manager's Department
+        // Get Pending Requests (Leave, Overtime, Sick, EarlyDeparture)
         [HttpGet("GetPendingLeaveRequests")]
         public async Task<IActionResult> GetPendingLeaveRequests()
         {
             var manager = await GetCurrentManagerAsync();
             if (manager == null) return Unauthorized("Manager not found or not authenticated.");
 
-
-
-            //  join users
             var requests = await _context.Requests
                 .Include(r => r.User)
                 .Where(r =>
-                    r.RequestType == RequestType.Leave &&
+                    (r.RequestType == RequestType.AnnualLeave ||
+                     r.RequestType == RequestType.Overtime ||
+                     r.RequestType == RequestType.SickLeave ||
+                     r.RequestType == RequestType.EarlyDeparture ||
+                     r.RequestType == RequestType.UnpaidLeave) &&
                     r.Status == RequestStatus.Pending &&
-                    r.User.DepartmentId == manager.DepartmentId
+                    r.User.DepartmentId == manager.DepartmentId &&
+                    r.UserId != manager.Id // Exclude the manager's own requests
                 )
                 .Select(r => new PendingRequestDto
                 {
@@ -125,93 +243,170 @@ namespace YousefZuaianatAPI.Controllers
                     UserName = r.User.Name,
                     Description = r.Description,
                     RequestType = r.RequestType,
-                    SubmittedAt = r.SubmittedAt
+                    SubmittedAt = r.SubmittedAt,
+                    Amount = r.Amount,
+                    StartDate = r.StartDate,
+                    EndDate = r.EndDate
                 })
                 .ToListAsync();
 
             return Ok(requests);
         }
 
-        [HttpPost("RespondToLeaveRequest")]
-        public async Task<IActionResult> RespondToLeaveRequest([FromBody] RequestResponseDto dto)
+
+
+
+        [HttpGet("GetEmployeeLeaveBalances/{employeeId}")]
+        public async Task<IActionResult> GetEmployeeLeaveBalances(int employeeId)
         {
             var manager = await GetCurrentManagerAsync();
             if (manager == null) return Unauthorized("Manager not found or not authenticated.");
 
-            var request = await _context.Requests
-                .Include(r => r.User)
-                .FirstOrDefaultAsync(r => r.Id == dto.RequestId);
+            var employee = await _context.Users.FindAsync(employeeId);
+            if (employee == null) return NotFound("Employee not found.");
 
-            if (request == null) return NotFound("Request not found.");
-
-            // Security check: ensure this request belongs to an employee in manager's department
-            if (request.User.DepartmentId != manager.DepartmentId)
+            if (employee.DepartmentId != manager.DepartmentId)
             {
-                return Forbid("This request does not belong to your department.");
+                return Forbid("You can only view balances for employees in your department.");
             }
 
-            if (request.RequestType != RequestType.Leave)
+            var balances = await _context.LeaveBalances
+                .Where(lb => lb.UserId == employeeId)
+                .ToListAsync();
+
+            var result = new List<object>();
+
+            // Annual Leave
+            var annual = balances.FirstOrDefault(b => b.LeaveType == "Annual");
+            result.Add(new
             {
-                return BadRequest("This endpoint is only for Leave requests.");
+                LeaveType = "Annual",
+                Total = annual?.Total ?? 14,
+                Remaining = annual?.Remaining ?? 14,
+                Used = (annual?.Total ?? 14) - (annual?.Remaining ?? 14)
+            });
+
+            // Sick Leave
+            var sick = balances.FirstOrDefault(b => b.LeaveType == "Sick");
+            result.Add(new
+            {
+                LeaveType = "Sick",
+                Total = sick?.Total ?? 14,
+                Remaining = sick?.Remaining ?? 14,
+                Used = (sick?.Total ?? 14) - (sick?.Remaining ?? 14)
+            });
+
+            // Maternity Leave (70 days for females)
+            var maternityRequests = await _context.Requests
+                .Where(r => r.UserId == employeeId &&
+                            r.RequestType == RequestType.MaternityLeave &&
+                            r.Status == RequestStatus.Approved)
+                .SumAsync(r => r.Amount ?? 0);
+            result.Add(new
+            {
+                LeaveType = "Maternity",
+                Total = 70,
+                Remaining = 70 - (int)maternityRequests,
+                Used = (int)maternityRequests
+            });
+
+            // Paternity Leave (3 days)
+            var paternityRequests = await _context.Requests
+                .Where(r => r.UserId == employeeId &&
+                            r.RequestType == RequestType.PaternityLeave &&
+                            r.Status == RequestStatus.Approved)
+                .SumAsync(r => r.Amount ?? 0);
+            result.Add(new
+            {
+                LeaveType = "Paternity",
+                Total = 3,
+                Remaining = 3 - (int)paternityRequests,
+                Used = (int)paternityRequests
+            });
+
+            // Unpaid Leave (From User Accumulator)
+            int maxUnpaid = 10;
+            result.Add(new
+            {
+                LeaveType = "Unpaid",
+                Total = maxUnpaid,
+                Remaining = maxUnpaid - employee.UnpaidLeaveDays,
+                Used = employee.UnpaidLeaveDays
+            });
+
+            // Overtime (From User Accumulator)
+            result.Add(new
+            {
+                LeaveType = "Overtime",
+                Total = employee.OvertimeHours,
+                Remaining = employee.OvertimeHours,
+                Used = 0
+            });
+
+            // Late Hours (From User Accumulator)
+            result.Add(new
+            {
+                LeaveType = "LateHours",
+                Total = Math.Round(employee.DelayHours, 2),
+                Remaining = 0,
+                Used = Math.Round(employee.DelayHours, 2)
+            });
+
+            // Monthly Work Hours (Calculated from Attendance for current month)
+            var now = DateTime.UtcNow;
+            var monthlyHours = await _context.Attendances
+                .Where(a => a.UserId == employeeId && a.Date.Year == now.Year && a.Date.Month == now.Month)
+                .SumAsync(a => a.WorkHours ?? 0);
+            
+            result.Add(new
+            {
+                LeaveType = "MonthlyHours",
+                Total = monthlyHours,
+                Remaining = 0,
+                Used = monthlyHours
+            });
+
+            return Ok(result);
+        }
+
+        /// <summary>
+        /// Deletes a task assigned by the manager.
+        /// - Hard delete if task is not completed (Status != Completed)
+        /// - Soft delete if task is completed (sets IsDeletedByManager = true)
+        /// </summary>
+        [HttpDelete("DeleteTask/{taskId}")]
+        public async Task<IActionResult> DeleteTask(int taskId)
+        {
+            var managerId = CurrentUserId;
+            if (managerId == null) return Unauthorized("Manager ID not found.");
+
+            var task = await _context.UserTasks
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.Id == taskId);
+                
+            if (task == null) return NotFound("Task not found.");
+
+            // Verify that the task belongs to an employee under this manager
+            if (task.User == null || task.User.ManagerId != managerId.Value)
+            {
+                return Forbid("You can only delete tasks assigned to your employees.");
             }
 
-            if (request.Status != RequestStatus.Pending)
+            // Check if task is completed
+            if (task.Status == Models.Enum.TaskStatus.Completed)
             {
-                return BadRequest("Request is already processed.");
-            }
-
-            if (dto.IsApproved)
-            {
-
-                int daysRequested = (int)(request.Amount ?? 1); // Default to 1 day if not specified
-
-                var leaveBalance = await _context.LeaveBalances
-                    .FirstOrDefaultAsync(lb => lb.UserId == request.UserId && lb.LeaveType == "Annual"); // Assuming 'Annual' is the default type
-
-                if (leaveBalance != null)
-                {
-                    // السيناريو الثاني: رصيد الموظف موجود مسبقاً في قاعدة البيانات
-                    // نقوم بفحص ما إذا كان الرصيد المتبقي يكفي للإجازة المطلوبة
-                    // ثم نخصم منها ونحدث السجل
-                    if (leaveBalance.Remaining >= daysRequested)
-                    {
-                        leaveBalance.Remaining -= daysRequested;
-                        _context.LeaveBalances.Update(leaveBalance);
-                        request.Status = RequestStatus.Approved;
-                    }
-                    else
-                    {
-                        return BadRequest($"Insufficient leave balance. Remaining: {leaveBalance.Remaining}, Requested: {daysRequested}");
-                    }
-                }
-                else
-                {
-                    // السيناريو الأول: الموظف يطلب إجازة لأول مرة وليس لديه سجل رصيد بعد
-                    // نقوم بإنشاء سجل جديد له، نعطيه الرصيد الافتراضي (مثلاً 21 يوم)
-                    // نخصم منه أيام الإجازة الحالية فوراً
-                    leaveBalance = new LeaveBalance
-                    {
-                        UserId = request.UserId,
-                        LeaveType = "Annual",
-                        Total = 21,
-                        Remaining = 21 - daysRequested
-                    };
-                    _context.LeaveBalances.Add(leaveBalance);
-                    request.Status = RequestStatus.Approved;
-                }
+                // Soft delete - keep for employee, hide from manager
+                task.IsDeletedByManager = true;
+                _context.UserTasks.Update(task);
             }
             else
             {
-                request.Status = RequestStatus.Rejected;
-                request.RejectionReason = dto.RejectionReason;
+                // Hard delete - remove completely
+                _context.UserTasks.Remove(task);
             }
 
-            request.ApprovedById = manager.Id;
-            request.ApprovedByRole = Role.DepartmentManager;
-
             await _context.SaveChangesAsync();
-
-            return Ok(new { Message = $"Leave Request {(dto.IsApproved ? "Approved" : "Rejected")}" });
+            return Ok(new { Message = "Task deleted successfully." });
         }
     }
 }
